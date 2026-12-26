@@ -8,12 +8,12 @@
 
 ## What You Can Do
 
-- **Draw it.** Drag any wall and the rooms on both sides resize together. Add rooms, split them, and put in doors, windows and glass doors. Every move can be undone.
+- **Draw it.** Drag any wall, in the plan or the model, and the rooms on both sides resize together. Add rooms, split them, and put in doors, windows and glass doors. Every move can be undone.
 - **See it four ways.** A plan with dimensions, a model you can cut at any height, the finished house, and a walk through it at eye level, with a tour that visits every room.
 - **Follow the sun.** Pick a month, a city and which way is north, then play the day. Each room says how many hours of direct sun it gets.
 - **Check it.** Front door, reachable rooms, room size, hall width, daylight, bedroom escape, privacy, furniture, space at the toilet, and the kitchen triangle. Tap a red check to see where the problem is.
 - **Take a job.** Four challenges: fix a house with seven failing checks, bring December sun into a gloomy living room, fit a life into 300 square feet, and find space for a third bedroom.
-- **Keep it.** Copy a link that holds the whole plan, or save the drawing as an SVG on white paper.
+- **Keep it.** Your plan is saved in your browser. Copy a link that holds the whole plan, or save the drawing as an SVG on white paper.
 
 Five homes to start from, in feet or meters.
 
@@ -35,11 +35,11 @@ The 3D uses [Three.js](https://threejs.org/), the only dependency, kept in `vend
 
 | Check | Rule | From |
 |---|---|---|
-| Front door | 32″ clear, about what a 36″ door gives | IRC R311.2 |
+| Front door | A hinged door, 32″ clear, about what a 36″ door gives | IRC R311.2 |
 | Room size | 70 sq ft, 7′ across | IRC R304 |
 | Hall width | 3′ | IRC R311.6 |
 | Daylight | Glass worth 8% of the floor | IRC R303.1 |
-| Bedroom escape | 5.7 sq ft opening, 20″ wide, 24″ high, 44″ from the floor at most | IRC R310 |
+| Bedroom escape | 5 sq ft opening on the ground floor (5.7 above it), 20″ wide, 24″ high, 44″ from the floor at most | IRC R310 |
 | Toilet | 15″ to each side, 21″ in front | IRC R307.1 |
 | Kitchen triangle | 26′ around at most, 4′ to 9′ a side | NKBA guideline |
 
@@ -53,7 +53,7 @@ It also leaves out second floors, angled walls, trees and neighbors.
 npm test
 ```
 
-They cover walls and openings through random edits, the sun against known solstice and equinox angles, the grid against plain Dijkstra, links that survive a round trip, a walker who takes 4,000 random steps and never enters a wall, every check failing when it should, and a worked solution for all four challenges.
+They cover walls and openings through random edits, the sun against known solstice and equinox angles, the grid against plain Dijkstra, links that survive a round trip, a walker who takes 4,000 random steps and never enters a wall, every outside wall pushed out on all four sides, every check failing when it should, and a worked solution for all four challenges.
 
 ## Run It
 

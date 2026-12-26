@@ -5,7 +5,7 @@ import { BRIEFS } from '../content/briefs.js';
 import { CATALOG } from '../content/catalog.js';
 import { HOMES } from '../content/homes.js';
 import { MONTHS, PLACES } from '../content/places.js';
-import { check, doorstep, frontDoor, nameOf } from '../core/checks.js';
+import { check, doorstep, frontDoor, namesOf } from '../core/checks.js';
 import * as edit from '../core/edit.js';
 import { History } from '../core/history.js';
 import { readPlan, writePlan } from '../core/link.js';
@@ -20,7 +20,7 @@ import { draw, sheet, totalArea } from './drawing.js';
 import { Hands } from './hands.js';
 import { Panel } from './panel.js';
 import { recall, remember } from './memory.js';
-import { Stage } from './stage.js';
+import { EDGE, Stage } from './stage.js';
 
 const VIEWS = [['plan', 'Plan'], ['model', 'Model'], ['house', 'House'], ['walk', 'Walk']];
 const PACE = 62; // inches a second
@@ -45,8 +45,12 @@ export class App {
     this.keys = new Set();
     this.route = null;
     this.playing = false;
+    this.jobs = saved.jobs;
+    // A plan from a link goes on top of the one already here, so Undo brings that back.
     const linked = readPlan(location.hash.slice(1));
-    this.history = new History(linked ?? readPlan(saved.plan) ?? HOMES[0].plan);
+    this.history = new History(readPlan(saved.plan) ?? HOMES[0].plan);
+    if (linked) this.history.push(linked);
+    this.guest = linked && writePlan(linked);
     this.plan = this.history.now;
     this.panel = new Panel($('panel'), this);
     try {
@@ -54,6 +58,7 @@ export class App {
     } catch {
       this.stage = null;
       $('no-3d').hidden = false;
+      for (const id of ['play', 'time']) $(id).disabled = true;
     }
     this.controls();
     this.measure();
@@ -68,6 +73,7 @@ export class App {
       if (next && writePlan(next) !== writePlan(this.plan)) {
         this.leaveBrief();
         this.select(null);
+        this.guest = writePlan(next);
         this.change(next);
       }
     });
@@ -82,6 +88,7 @@ export class App {
         this.show(id);
       } }, name);
       one.dataset.view = id;
+      one.disabled = !this.stage && id !== 'plan';
       $('views').append(one);
     }
     $('homes').append(make('option', { value: '' }, 'Start From'), ...HOMES.map(({ id, name }) => make('option', { value: id }, name)));
@@ -92,7 +99,6 @@ export class App {
       this.leaveBrief();
       this.select(null);
       this.change(home.plan);
-      this.stage?.frame();
     });
     $('month').append(...MONTHS.map((name, i) => make('option', { value: i }, name)));
     $('city').append(...PLACES.map(({ id, name }) => make('option', { value: id }, name)));
@@ -101,6 +107,7 @@ export class App {
     $('time').addEventListener('input', () => {
       const minute = Number($('time').value);
       this.play(false);
+      this.toModel();
       this.setSun({ minute }, false);
     });
     $('north').addEventListener('input', () => this.try((base) => ({ ...base, north: Number($('north').value) }), false));
@@ -111,7 +118,14 @@ export class App {
       this.stage?.show('model', { cut: this.cut / 12 });
       this.bar();
     });
-    $('play').addEventListener('click', () => this.play(!this.playing));
+    $('play').addEventListener('click', () => {
+      this.toModel();
+      this.play(!this.playing);
+    });
+    $('peek').addEventListener('click', () => {
+      $('panel').scrollIntoView({ behavior: this.still ? 'auto' : 'smooth', block: 'start' });
+      $('panel').focus({ preventScroll: true });
+    });
     $('undo').addEventListener('click', () => this.travel('undo'));
     $('redo').addEventListener('click', () => this.travel('redo'));
     $('in').addEventListener('click', () => this.zoom(1.3));
@@ -125,7 +139,7 @@ export class App {
       hover: (spot) => this.hover(spot),
       orbit: (dx, dy) => this.orbit(dx, dy),
       pinch: (factor, dx, dy) => {
-        if (this.view === 'walk') return;
+        if (this.view === 'walk' || !this.stage) return;
         this.touched = true;
         this.stage.zoomBy(factor, true);
         this.stage.slide(dx, dy);
@@ -139,20 +153,22 @@ export class App {
   /** The compass is a slider that can also be turned like a dial. */
   dial() {
     const input = $('north');
+    const dial = $('compass');
     const turn = (event) => {
-      const box = input.getBoundingClientRect();
+      const box = dial.getBoundingClientRect();
       const angle = (Math.atan2(event.clientX - box.left - box.width / 2, box.top + box.height / 2 - event.clientY) * 180) / Math.PI;
       input.value = (Math.round(angle / 5) * 5 + 360) % 360;
       input.dispatchEvent(new Event('input'));
     };
-    input.addEventListener('pointerdown', (event) => {
+    dial.addEventListener('pointerdown', (event) => {
+      if (input.disabled) return;
       event.preventDefault();
-      input.focus();
-      input.setPointerCapture(event.pointerId);
+      input.focus({ preventScroll: true });
+      dial.setPointerCapture(event.pointerId);
       turn(event);
     });
-    input.addEventListener('pointermove', (event) => input.hasPointerCapture(event.pointerId) && turn(event));
-    input.addEventListener('pointerup', () => input.dispatchEvent(new Event('change')));
+    dial.addEventListener('pointermove', (event) => dial.hasPointerCapture(event.pointerId) && turn(event));
+    for (const name of ['pointerup', 'pointercancel']) dial.addEventListener(name, (event) => dial.hasPointerCapture(event.pointerId) && input.dispatchEvent(new Event('change')));
   }
 
   zoom(factor) {
@@ -162,11 +178,17 @@ export class App {
 
   // -------------------------------------------------------------------- changes
 
-  /** Make a change for good. A null plan means it could not be done. */
-  change(next) {
+  /** Make a change for good. A null plan means it could not be done, and `why` says so. */
+  change(next, why = '') {
     this.base = null;
-    if (!next || next === this.plan) {
-      if (!next) this.shake();
+    if (!next) {
+      this.shake();
+      this.say(why);
+      return;
+    }
+    if (writePlan(next) === writePlan(this.history.now)) {
+      this.set(this.history.now);
+      this.panel.render();
       return;
     }
     this.touched = true;
@@ -182,8 +204,14 @@ export class App {
     if (next) this.set(next);
     if (!done) return;
     this.base = null;
-    if (this.plan !== this.history.now) this.history.push(this.plan);
+    this.keep();
     this.refresh();
+  }
+
+  /** Add the plan to the history, unless nothing has changed. */
+  keep() {
+    if (writePlan(this.plan) !== writePlan(this.history.now)) this.history.push(this.plan);
+    else this.set(this.history.now);
   }
 
   travel(way) {
@@ -220,8 +248,51 @@ export class App {
     this.redraw();
     this.bar();
     if (this.view === 'walk') this.solid();
-    if (!this.brief) remember({ plan: writePlan(plan) });
-    if (location.hash && this.touched) history.replaceState(null, '', location.pathname);
+    this.save(writePlan(plan));
+    this.fit();
+  }
+
+  save(text) {
+    if (this.brief) {
+      this.jobs[this.brief.id] = text;
+      remember({ jobs: this.jobs });
+      return;
+    }
+    // Someone else's plan is only a visit until it is changed.
+    if (text === this.guest) return;
+    this.guest = null;
+    remember({ plan: text });
+    if (location.hash) history.replaceState(null, '', location.pathname);
+  }
+
+  /** Bring the whole house into view when it has grown or moved. */
+  fit() {
+    const xs = this.plan.rooms.flatMap(({ x, w }) => [x, x + w]);
+    const ys = this.plan.rooms.flatMap(({ y, h }) => [y, y + h]);
+    const size = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].join();
+    if (size === this.framed) return;
+    this.framed = size;
+    this.stage?.frame();
+  }
+
+  /** A short message over the stage. */
+  say(words) {
+    clearTimeout(this.quiet);
+    $('say').textContent = words;
+    if (words) this.quiet = setTimeout(() => ($('say').textContent = ''), 3200);
+  }
+
+  /** On a phone the panel is below the stage, so say what is selected and offer the way there. */
+  peek(name) {
+    $('peek').hidden = !name || this.view === 'walk';
+    $('peek').textContent = name ? `Edit ${name}` : '';
+  }
+
+  toModel() {
+    if (this.view === 'plan' && this.stage) {
+      this.touched = true;
+      this.show('model');
+    }
   }
 
   keepSelection() {
@@ -249,7 +320,7 @@ export class App {
   /** Point at what a failed check is about. */
   point(fault) {
     this.faults = fault;
-    if (fault && this.view !== 'plan' && (fault.rooms.length || fault.items.length)) this.show('plan');
+    if (fault && this.view !== 'plan' && (fault.rooms.length || fault.items.length || fault.openings.length)) this.show('plan');
     this.redraw();
   }
 
@@ -292,13 +363,13 @@ export class App {
 
   // ------------------------------------------------------------------ challenges
 
-  startBrief(brief) {
+  startBrief(brief, fresh = false) {
     this.brief = brief;
     this.selected = null;
     this.faults = null;
     this.panel.tab = 'briefs';
     this.before ??= { history: this.history, month: this.month, city: this.city, minute: this.minute };
-    this.history = new History(brief.start());
+    this.history = new History((!fresh && readPlan(this.jobs[brief.id] ?? '')) || brief.start());
     this.month = brief.month ?? this.month;
     this.city = brief.city ?? this.city;
     this.minute = 13 * 60 + 30;
@@ -306,19 +377,22 @@ export class App {
     this.setSun();
     this.refresh();
     if (this.view === 'walk') this.show('model');
-    this.stage?.frame();
   }
 
-  leaveBrief() {
+  /** @param keep take the plan along */
+  leaveBrief(keep = false) {
     if (!this.brief) return;
     this.brief = null;
+    if (keep) {
+      this.before.history.push(this.plan);
+      this.panel.tab = 'checks';
+    }
     Object.assign(this, this.before);
     this.before = null;
     this.selected = null;
     this.set(this.history.now);
     this.setSun({}, false);
     this.refresh();
-    this.stage?.frame();
   }
 
   judge() {
@@ -384,7 +458,7 @@ export class App {
     if (!this.stage && view !== 'plan') return;
     const lab = $('lab');
     this.view = view;
-    this.route = null;
+    this.setRoute(null);
     lab.dataset.view = view;
     lab.classList.remove('settled');
     clearTimeout(this.settling);
@@ -397,17 +471,28 @@ export class App {
     }
     $('where').hidden = view !== 'walk';
     $('walk-help').textContent = matchMedia('(pointer: coarse)').matches ? 'Tap the floor to walk there. Drag to look.' : 'Arrow keys or WASD to walk. Drag to look. Click the floor to go there.';
-    this.stage?.show(view, { cut: this.cut / 12, jump });
-    this.stage?.glow(this.selected);
-    this.measure();
+    if (this.stage) {
+      this.free = this.space() ?? this.free;
+      this.stage.free = this.free;
+      this.stage.show(view, { cut: this.cut / 12, jump });
+      this.stage.glow(this.selected);
+    }
     this.redraw();
     this.bar();
   }
 
-  /** Find the part of the stage that is not under a panel. */
   measure() {
+    const free = this.space();
+    if (!free) return;
+    this.free = free;
+    this.stage?.setFree(free);
+    this.redraw();
+  }
+
+  /** The part of the stage that is not under a panel. */
+  space() {
     const stage = $('stage').getBoundingClientRect();
-    if (!stage.width) return;
+    if (!stage.width) return null;
     const over = getComputedStyle($('panel')).position === 'absolute';
     const pad = over ? 14 : 8;
     let free = { left: pad, top: pad, width: stage.width - 2 * pad, height: stage.height - 2 * pad };
@@ -418,9 +503,8 @@ export class App {
       const right = $('panel').getBoundingClientRect().left - stage.left - pad;
       free = { left, top, width: right - left, height: Math.max(120, bottom - top) };
     }
-    this.free = free;
-    this.stage?.setFree(free);
-    this.redraw();
+    if (!this.stage) free.height -= 48; // for the note about WebGL
+    return free;
   }
 
   /** Draw the plan over the model, to the same scale. */
@@ -438,22 +522,29 @@ export class App {
     const xs = this.plan.rooms.flatMap(({ x, w }) => [x, x + w]);
     const ys = this.plan.rooms.flatMap(({ y, h }) => [y, y + h]);
     const { free } = this;
-    const scale = Math.min(free.width / (Math.max(...xs) - Math.min(...xs) + 84), free.height / (Math.max(...ys) - Math.min(...ys) + 84));
+    const scale = Math.min((free.width - 2 * EDGE) / (Math.max(...xs) - Math.min(...xs)), (free.height - 2 * EDGE) / (Math.max(...ys) - Math.min(...ys)));
     const [cx, cy] = [(Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2];
     return { x: cx - (free.left + free.width / 2) / scale, y: cy - (free.top + free.height / 2) / scale, width: width / scale, height: height / scale, scale };
   }
 
   // ---------------------------------------------------------------------- hands
 
+  /** A line from the eye through a point of the stage. Without 3D it looks straight down. */
+  ray({ x, y }) {
+    if (this.stage) return this.stage.ray(x, y);
+    const box = this.flatBox();
+    return { x: box.x + x / box.scale, y: box.y + y / box.scale, z: 2000, dx: 0, dy: 0, dz: -1 };
+  }
+
   at(spot, touch) {
-    const ray = this.stage.ray(spot.x, spot.y);
-    const perInch = this.stage.box.scale;
-    return { ray, found: pick(this.plan, ray, this.stage.cutGoal * 12, (touch ? 12 : 4) / perInch) };
+    const ray = this.ray(spot);
+    const perInch = this.stage ? this.stage.box.scale : this.flatBox().scale;
+    return { ray, found: pick(this.plan, ray, (this.stage?.cutGoal ?? 0) * 12, (touch ? 12 : 4) / perInch) };
   }
 
   grab(spot, touch) {
     this.touched = true;
-    if (this.view === 'walk') return false;
+    if (this.view === 'walk' || this.view === 'house') return false; // nothing to take hold of
     const { ray, found } = this.at(spot, touch);
     if (!found || found.type === 'room') return false;
     this.moving = { found, from: onLevel(ray, found.z), base: this.history.now, touch };
@@ -462,7 +553,7 @@ export class App {
 
   drag(spot) {
     const { found, from, base } = this.moving;
-    const now = onLevel(this.stage.ray(spot.x, spot.y), found.z);
+    const now = onLevel(this.ray(spot), found.z);
     if (!now) return;
     if (!this.moving.told) {
       this.moving.told = true;
@@ -514,7 +605,7 @@ export class App {
     tag.hidden = !this.moving?.words;
     if (tag.hidden) return;
     tag.textContent = this.moving.words;
-    const { width } = this.stage.size;
+    const width = $('stage').clientWidth;
     const x = Math.min(width - tag.offsetWidth - 8, Math.max(8, spot.x - tag.offsetWidth / 2));
     tag.style.transform = `translate(${x}px, ${Math.max(8, spot.y - 58)}px)`;
   }
@@ -537,16 +628,17 @@ export class App {
     this.moving = null;
     if (!base || (cancel && !told)) return;
     if (cancel) this.set(base);
-    else if (this.plan !== this.history.now) this.history.push(this.plan);
+    else this.keep();
     this.refresh();
   }
 
   tap(spot, touch) {
     if (this.view === 'walk') {
-      const floor = onLevel(this.stage.ray(spot.x, spot.y));
+      const floor = onLevel(this.ray(spot));
       if (floor) this.goTo(floor);
       return;
     }
+    if (this.view === 'house') return;
     const { found } = this.at(spot, touch);
     if (!found) return this.select(null);
     this.select(found.type === 'wall' ? { type: 'wall', wall: found.wall } : { type: found.type, id: found.id });
@@ -555,7 +647,7 @@ export class App {
   hover(spot) {
     const { classList } = $('view');
     classList.remove('over', 'wall-v', 'wall-h');
-    if (!spot || this.view === 'walk' || !this.stage) return;
+    if (!spot || this.view === 'walk' || this.view === 'house') return;
     const { found } = this.at(spot, false);
     if (!found) return;
     // The pointer shows which way a wall goes, as long as the view is square to it.
@@ -564,6 +656,7 @@ export class App {
   }
 
   orbit(dx, dy) {
+    if (!this.stage) return;
     this.touched = true;
     if (this.view === 'plan') this.stage.slide(dx, dy);
     else if (this.view === 'walk') this.turn(dx * 0.0042, dy * 0.0036);
@@ -573,18 +666,17 @@ export class App {
   key(event) {
     const typing = event.target.matches?.('input, select, textarea');
     const mod = event.ctrlKey || event.metaKey;
-    if (mod && event.code === 'KeyZ' && !typing) {
+    if (mod && event.code === 'KeyZ') {
       event.preventDefault();
       this.travel(event.shiftKey ? 'redo' : 'undo');
       return;
     }
-    if (mod || event.altKey || typing) return;
+    if (mod || event.altKey || typing || !this.onStage()) return;
     if (event.code === 'Escape' && this.selected) this.select(null);
     if (this.view === 'walk') {
       if (!/^(Arrow(Up|Down|Left|Right)|Key[WASDQE])$/.test(event.code)) return;
-      if (event.target.closest?.('button, a') && event.code.startsWith('Key')) return;
       event.preventDefault();
-      this.route = null;
+      this.setRoute(null);
       this.keys.add(event.code);
       this.stage.wake();
       return;
@@ -596,8 +688,7 @@ export class App {
       event.preventDefault();
       const by = event.shiftKey ? 12 : 1;
       if (selected.type === 'item') {
-        const item = plan.items.find(({ id }) => id === selected.id);
-        this.change(edit.moveItem(plan, item.id, item.x + way[0] * by, item.y + way[1] * by));
+        this.change(edit.nudgeItem(plan, selected.id, way[0] * by, way[1] * by));
       } else if (selected.type === 'opening') {
         const one = plan.openings.find(({ id }) => id === selected.id);
         this.change(edit.moveOpening(plan, one.id, one.at + (one.axis === 'v' ? way[1] : way[0]) * by));
@@ -610,6 +701,12 @@ export class App {
       if (selected.type === 'item') this.change(edit.removeItem(plan, selected.id));
       if (selected.type === 'opening') this.change(edit.removeOpening(plan, selected.id));
     }
+  }
+
+  /** Is the house on screen, or is someone reading further down? */
+  onStage() {
+    const { top, bottom, height } = $('stage').getBoundingClientRect();
+    return Math.min(bottom, innerHeight) - Math.max(top, 0) > height * 0.35;
   }
 
   // -------------------------------------------------------------------- walking
@@ -650,11 +747,17 @@ export class App {
     this.stage.wake();
   }
 
-  goTo(point, more = []) {
+  setRoute(route) {
+    this.route = route;
+    $('tour').textContent = route?.tour ? 'Stop The Tour' : 'Take The Tour';
+  }
+
+  /** @param more the stops after this one  @param tour whether this is part of a tour */
+  goTo(point, more = [], tour = false) {
     const { walker } = this.stage;
     const path = this.grid.route(walker, point);
     if (!path) return false;
-    this.route = { path, next: 1, look: true, more };
+    this.setRoute({ path, next: 1, look: true, more, tour });
     this.stage.wake();
     return true;
   }
@@ -663,25 +766,19 @@ export class App {
   tour() {
     if (this.view !== 'walk') this.show('walk');
     if (this.route?.tour) {
-      this.route = null;
-      this.bar();
-      $('tour').textContent = 'Take The Tour';
+      this.setRoute(null);
       return;
     }
     this.enter();
     const { closest } = this.report;
     const stops = this.plan.rooms.filter(({ id }) => closest[id] !== undefined && closest[id] < Infinity).sort((a, b) => closest[a.id] - closest[b.id]).map((room) => ({ x: room.x + room.w / 2, y: room.y + room.h / 2 }));
-    this.goTo(stops[0], stops.slice(1));
-    if (this.route) {
-      this.route.tour = true;
-      $('tour').textContent = 'Stop The Tour';
-    }
+    if (!stops.length || !this.goTo(stops[0], stops.slice(1), true)) this.say('The tour starts at the front door. Add one first.');
   }
 
   tellRoom() {
     const { walker } = this.stage;
     const room = roomAt(this.plan.rooms, walker.x, walker.y);
-    const words = room ? nameOf(room) : 'Outside';
+    const words = room ? namesOf(this.plan)[room.id] : 'Outside';
     if ($('where').textContent !== words) $('where').textContent = words;
   }
 
@@ -725,20 +822,16 @@ export class App {
   arrive(seconds) {
     const { route } = this;
     if (!route.tour) {
-      this.route = null;
+      this.setRoute(null);
       return false;
     }
     route.wait = (route.wait ?? 0) + seconds;
-    this.stage.walker.yaw += 0.66 * seconds;
+    if (!this.still) this.stage.walker.yaw += 0.66 * seconds;
     if (route.wait < 2) return true;
     const [next, ...more] = route.more;
-    if (!next || !this.goTo(next, more)) {
-      this.route = null;
-      $('tour').textContent = 'Take The Tour';
-      return false;
-    }
-    this.route.tour = true;
-    return true;
+    if (next && this.goTo(next, more, true)) return true;
+    this.setRoute(null);
+    return false;
   }
 
   // --------------------------------------------------------------------- frames

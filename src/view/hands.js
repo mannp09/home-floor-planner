@@ -68,7 +68,10 @@ export class Hands {
 
   up(event) {
     if (!this.fingers.delete(event.pointerId)) return;
-    if (this.fingers.size) return;
+    if (this.fingers.size) {
+      [this.last] = this.fingers.values(); // the finger that is left carries on from where it is
+      return;
+    }
     this.canvas.classList.remove('grabbing');
     if (this.held) this.on.drop(event.type === 'pointercancel' || !this.moved);
     if (!this.moved && event.type === 'pointerup') this.on.tap(this.start, event.pointerType !== 'mouse');

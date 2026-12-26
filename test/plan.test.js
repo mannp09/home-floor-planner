@@ -131,6 +131,46 @@ test('nothing changes a plan in place', () => {
   assert.equal(JSON.stringify(plan), before);
 });
 
+test('every outside wall of every home can be pushed out, on all four sides', () => {
+  for (const { name, plan } of HOMES) {
+    for (const wall of wallsOf(plan.rooms).filter(isOutside)) {
+      const out = wall.a ? 24 : -24;
+      const next = edit.moveWall(plan, wall, out);
+      // Only a wing of the same house can be in the way.
+      if (next) sound(next, name);
+      const grown = edit.addRoom(plan, wall);
+      assert.ok(grown, `${name}: a room fits outside ${wall.axis} ${wall.c}`);
+      sound(grown, name);
+      const back = readPlan(writePlan(grown));
+      assert.equal(back.rooms.length, grown.rooms.length);
+      assert.equal(back.openings.length, grown.openings.length);
+      assert.equal(back.items.length, grown.items.length);
+      sound(back, name);
+    }
+    const left = wallsOf(plan.rooms).find((wall) => wall.axis === 'v' && wall.c === 0);
+    assert.equal(edit.moveWall(plan, left, -60).rooms.find(({ id }) => id === left.b).x, -60);
+  }
+});
+
+test('arrow keys can take furniture off a wall, but not through it', () => {
+  const plan = home('two');
+  const dresser = plan.items.find(({ kind }) => kind === 'dresser');
+  const y = (p) => p.items.find(({ id }) => id === dresser.id).y;
+  assert.equal(y(edit.nudgeItem(plan, dresser.id, 0, -1)), dresser.y - 1);
+  assert.equal(y(edit.nudgeItem(plan, dresser.id, 0, 1)), dresser.y);
+});
+
+test('the widest an opening can get is a size it can really have', () => {
+  for (const { plan } of HOMES) {
+    for (const one of plan.openings) {
+      const step = one.kind === 'door' ? 2 : 6;
+      const most = edit.widest(plan, one.id, step);
+      assert.ok(most >= one.width && most <= Math.max(one.width, OPENINGS[one.kind].most));
+      assert.ok(edit.resizeOpening(plan, one.id, { width: most }));
+    }
+  }
+});
+
 test('a home survives its address, and nonsense does not get in', () => {
   for (const { plan } of HOMES) {
     const back = readPlan(writePlan(plan));

@@ -18,6 +18,7 @@ const WIDE_LENS = 66;
 const MODEL = { turn: 0.5, tilt: 0.72 };
 const HOUSE = { turn: 0.55, tilt: 0.36 };
 const DOWN = Math.PI / 2;
+export const EDGE = 40; // pixels around the plan for its dimensions
 const smooth = (low, high, value) => {
   const t = Math.min(1, Math.max(0, (value - low) / (high - low)));
   return t * t * (3 - 2 * t);
@@ -54,7 +55,7 @@ export class Stage {
     this.halo.renderOrder = 5;
     this.scene.add(this.house.group, this.furniture.group, this.ground.group, this.dome, this.halo);
 
-    this.now = { x: 20, z: 13, dist: 110, turn: 0, tilt: DOWN };
+    this.now = { x: 20, z: 13, dist: 110, turn: 0, tilt: DOWN, mx: 0, my: 0 };
     this.goal = { ...this.now };
     this.zoom = 1;
     this.pan = { x: 0, z: 0 };
@@ -141,7 +142,7 @@ export class Stage {
         const grow = 0.6;
         halo.position.set((box.x0 + box.x1) / 24, (box.z0 + tall) / 24, (box.y0 + box.y1) / 24);
         halo.scale.set((box.x1 - box.x0 + grow) / 12, (tall - box.z0 + grow) / 12, (box.y1 - box.y0 + grow) / 12);
-        halo.visible = this.view === 'model' || this.view === 'house';
+        halo.visible = this.view === 'model';
       }
     }
     this.wake();
@@ -164,9 +165,10 @@ export class Stage {
   }
 
   /** The part of the stage no panel covers, in pixels. */
-  setFree(rect) {
+  setFree(rect, jump = true) {
+    if (JSON.stringify(rect) === JSON.stringify(this.free)) return;
     this.free = rect;
-    this.frame(true);
+    this.frame(jump);
   }
 
   /** Aim so that the house fills the free part of the stage. */
@@ -180,10 +182,11 @@ export class Stage {
     const [w, d] = [x1 - x0, z1 - z0];
     const [c, s] = [Math.abs(Math.cos(turn)), Math.abs(Math.sin(turn))];
     const tall = this.view === 'house' ? 16 : 5;
-    const wide = flat ? w + 7 : (w * c + d * s) * 1.12 + 2;
-    const high = flat ? d + 7 : ((w * s + d * c) * Math.sin(tilt) + tall * Math.cos(tilt)) * 1.12 + 2;
-    const scale = Math.min(room.width / wide, room.height / high) * this.zoom;
-    this.goal = { x: (x0 + x1) / 2 + this.pan.x, z: (z0 + z1) / 2 + this.pan.z, dist: height / 2 / (scale * half), turn, tilt };
+    const wide = flat ? w : (w * c + d * s) * 1.12 + 2;
+    const high = flat ? d : ((w * s + d * c) * Math.sin(tilt) + tall * Math.cos(tilt)) * 1.12 + 2;
+    const edge = flat ? 2 * EDGE : 0; // the dimension lines keep their size on the screen
+    const scale = Math.min((room.width - edge) / wide, (room.height - edge) / high) * this.zoom;
+    this.goal = { mx: room.left + room.width / 2, my: room.top + room.height / 2, x: (x0 + x1) / 2 + this.pan.x, z: (z0 + z1) / 2 + this.pan.z, dist: height / 2 / (scale * half), turn, tilt };
     if (jump) this.now = { ...this.goal };
     this.wake();
   }
@@ -226,16 +229,9 @@ export class Stage {
   /** The view box, in inches, that makes a flat drawing land exactly on the model. */
   get box() {
     const { width, height } = this.size;
-    const { x, z, dist } = this.now;
+    const { x, z, dist, mx, my } = this.now;
     const scale = height / 2 / (dist * half) / 12;
-    const middle = this.middle();
-    return { x: x * 12 - middle.x / scale, y: z * 12 - middle.y / scale, width: width / scale, height: height / scale, scale };
-  }
-
-  middle() {
-    const { width, height } = this.size;
-    const room = this.free ?? { left: 0, top: 0, width, height };
-    return { x: room.left + room.width / 2, y: room.top + room.height / 2 };
+    return { x: x * 12 - mx / scale, y: z * 12 - my / scale, width: width / scale, height: height / scale, scale };
   }
 
   /** A ray through a point of the stage, in inches on the page. */
@@ -272,7 +268,7 @@ export class Stage {
     };
     const around = Math.round((now.turn - goal.turn) / (2 * Math.PI)) * 2 * Math.PI;
     now.turn -= around;
-    for (const key of ['x', 'z', 'dist', 'turn', 'tilt']) now[key] = ease(now[key], goal[key]);
+    for (const key of ['x', 'z', 'dist', 'turn', 'tilt', 'mx', 'my']) now[key] = ease(now[key], goal[key]);
     this.cut = ease(this.cut, this.cutGoal);
     this.inWalk = ease(this.inWalk, this.view === 'walk' ? 1 : 0, this.still ? 1 : 1 - Math.exp(-4.4 * seconds));
     this.roofLift = ease(this.roofLift, this.view === 'house' ? 0 : 1);
@@ -314,8 +310,7 @@ export class Stage {
     const tall = Math.min(92, WIDE_LENS + Math.max(0, 1.1 - camera.aspect) * 34);
     camera.fov = LENS + (tall - LENS) * mix;
     camera.near = 0.2 + (1 - mix) * 4;
-    const middle = this.middle();
-    camera.setViewOffset(width, height, (width / 2 - middle.x) * (1 - mix), (height / 2 - middle.y) * (1 - mix), width, height);
+    camera.setViewOffset(width, height, (width / 2 - now.mx) * (1 - mix), (height / 2 - now.my) * (1 - mix), width, height);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
   }

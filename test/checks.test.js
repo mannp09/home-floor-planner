@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HOMES } from '../src/content/homes.js';
-import { check, frontDoor, kitchenTriangle } from '../src/core/checks.js';
+import { check, frontDoor, kitchenTriangle, namesOf } from '../src/core/checks.js';
 import { addItem, changeRoom, moveWall, removeOpening, resizeOpening } from '../src/core/edit.js';
 import { Grid, lengthOf } from '../src/core/paths.js';
 import { daylight, declination, DAYS, sunAt, sunHours, toSun } from '../src/core/sun.js';
@@ -18,7 +18,10 @@ test('each check fails when it should', () => {
   const walls = wallsOf(plan.rooms);
   const opening = (kind, room, axis) => plan.openings.find((one) => one.kind === kind && (!axis || one.axis === axis) && [wallOf(walls, one)].some(({ a, b }) => a === room || b === room));
   const front = frontDoor(plan);
-  assert.ok(failed(removeOpening(plan, front.id)).includes('door') === false, 'the glass door still lets people in');
+  assert.ok(failed(removeOpening(plan, front.id)).includes('door'), 'a sliding door is not enough');
+  assert.ok(!failed(removeOpening(plan, front.id)).includes('reach'), 'though people can still get in');
+  const second = { ...front, id: 'x', width: 30, at: front.at };
+  assert.equal(frontDoor({ ...plan, openings: [{ ...second, axis: 'h', c: 24 * 12, at: 40 }, ...plan.openings] }).id, front.id, 'one good door is enough, whatever the order');
   assert.ok(failed(resizeOpening(plan, front.id, { width: 30 })).includes('door'));
   assert.ok(failed({ ...plan, openings: plan.openings.filter(({ kind }) => kind === 'window') }).includes('door'));
   const bedroomDoor = opening('door', 'r6');
@@ -129,4 +132,38 @@ test('the kitchen triangle is measured from the fronts', () => {
   const { legs, total } = kitchenTriangle(home('studio'));
   near(total, legs.reduce((a, b) => a + b), 1e-9);
   assert.ok(legs.every((leg) => leg > 47 && leg < 109));
+});
+
+test('two rooms share their windows only when half the area between them is open', () => {
+  const rooms = [{ id: 'a', type: 'living', x: 0, y: 0, w: 120, h: 120 }, { id: 'b', type: 'dining', x: 120, y: 0, w: 120, h: 120 }];
+  const plan = { rooms, items: [], north: 0, openings: [{ id: 'w', kind: 'window', axis: 'v', c: 0, at: 60, width: 72, sill: 24, flip: 0 }] };
+  const between = (width) => ({ ...plan, openings: [...plan.openings, { id: 'g', kind: 'open', axis: 'v', c: 120, at: 60, width, sill: 0, flip: 0 }] });
+  assert.ok(failed(plan).includes('light'));
+  assert.ok(failed(between(60)).includes('light'), 'half the width is not half the area');
+  assert.ok(!failed(between(84)).includes('light'));
+});
+
+test('the way out of a bedroom needs five square feet on the ground floor', () => {
+  const room = [{ id: 'a', type: 'bedroom', x: 0, y: 0, w: 120, h: 120 }];
+  const one = (width, sill) => ({ rooms: room, items: [], north: 0, openings: [{ id: 'w', kind: 'window', axis: 'v', c: 0, at: 60, width, sill, flip: 0 }] });
+  assert.ok(!failed(one(24, 42)).includes('escape'), '20 by 38 inches is 5.28 square feet');
+  assert.ok(failed(one(24, 44)).includes('escape') === false);
+  assert.ok(failed(one(24, 46)).includes('escape'), 'too high to climb');
+  assert.ok(failed(one(23, 36)).includes('escape'), 'too narrow');
+});
+
+test('a room behind a bedroom is caught, and so is a door with no space to open', () => {
+  const rooms = [{ id: 'a', type: 'entry', x: 0, y: 0, w: 120, h: 120 }, { id: 'b', type: 'bedroom', x: 120, y: 0, w: 120, h: 120 }, { id: 'c', type: 'office', x: 240, y: 0, w: 120, h: 120 }];
+  const door = (id, c, flip = 0) => ({ id, kind: 'door', axis: 'v', c, at: 60, width: 36, sill: 0, flip });
+  const plan = { rooms, items: [], north: 0, openings: [door('f', 0), door('g', 120), door('h', 240)] };
+  assert.ok(failed(plan).includes('privacy'));
+  assert.ok(!failed(changeRoom(plan, 'c', { type: 'closet' })).includes('privacy'));
+  assert.ok(!failed(plan).includes('furniture'));
+  const narrow = { ...plan, rooms: [rooms[0], rooms[1], { ...rooms[2], type: 'closet', w: 36 }], openings: [door('f', 0), door('g', 120), { ...door('h', 240, 2), width: 42 }] };
+  assert.ok(failed(narrow).includes('furniture'));
+});
+
+test('rooms of one kind are numbered', () => {
+  const names = Object.values(namesOf(home('court')));
+  assert.ok(names.includes('Bedroom 1') && names.includes('Bedroom 2') && names.includes('Kitchen'));
 });

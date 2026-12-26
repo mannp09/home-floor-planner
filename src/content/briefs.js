@@ -34,7 +34,7 @@ export const BRIEFS = [
     name: 'Fix This House',
     text: 'The last designer left in a hurry. Seven checks fail. Tap a red one to see where.',
     start: broken,
-    goals: [all, { text: 'Keep the bed, tub and fridge', ok: ({ plan }) => has(plan, 'bed', 'tub', 'fridge') }],
+    goals: [all, { text: 'Keep the bed, the bathroom and the kitchen', ok: ({ plan }) => has(plan, 'bed', 'tub', 'toilet', 'vanity', 'sink', 'stove', 'fridge') }],
     done: 'Every one of these is a real rule, and each has a reason.',
   },
   {

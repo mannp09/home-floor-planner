@@ -4,13 +4,13 @@
 import { CATALOG } from '../content/catalog.js';
 import { OPENINGS } from '../content/openings.js';
 import { ROOMS } from '../content/rooms.js';
-import { nameOf } from '../core/checks.js';
+import { namesOf } from '../core/checks.js';
 import { HEAD, area, clock, length } from '../core/units.js';
 import { areaOf, clearRect, isOutside, wallOf, wallsOf } from '../core/walls.js';
 import { make, svg } from './dom.js';
 
 const button = (className, text, onclick, more = {}) => make('button', { type: 'button', className, onclick, ...more }, text);
-const mark = (ok) => make('span', { className: 'mark' }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: ok ? 'M5 12.5l4.5 4.5L19 7.5' : 'M7 7l10 10M17 7L7 17' })));
+const mark = (ok) => make('span', { className: 'mark' }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: ok === null ? 'M8 12h8' : ok ? 'M5 12.5l4.5 4.5L19 7.5' : 'M7 7l10 10M17 7L7 17' })));
 
 function slider(label, value, { min, max, step, show, set }) {
   const output = make('output', {}, show(value));
@@ -41,8 +41,16 @@ export class Panel {
     const scroll = root.scrollTop;
     const body = app.selected ? this.selection() : this.home();
     root.replaceChildren(...body.filter(Boolean));
-    if (inside && held) root.querySelector(`[data-key="${held}"]`)?.focus();
+    // Everything here is made anew each time, so each control is known by a name of its own.
+    const seen = {};
+    for (const one of root.querySelectorAll('button, input, select')) {
+      const name = one.dataset.key ?? (one.getAttribute('aria-label') || one.textContent);
+      seen[name] = (seen[name] ?? 0) + 1;
+      one.dataset.key = `${name} ${seen[name]}`;
+    }
+    if (inside) ([...root.querySelectorAll('[data-key]')].find((one) => one.dataset.key === held && !one.disabled) ?? root).focus({ preventScroll: true });
     root.scrollTop = scroll;
+    app.peek(app.selected ? root.querySelector('h2').textContent : null);
   }
 
   // -------------------------------------------------------------- nothing selected
@@ -86,14 +94,15 @@ export class Panel {
         this.open = this.open === one.id ? null : one.id;
         app.point(this.open && !one.ok ? one : null);
         this.render();
-      } }, mark(one.ok), make('strong', {}, one.title), make('p', {}, text));
-      act.setAttribute('aria-label', `${one.title}: ${one.ok ? 'passes' : 'needs work'}. ${text}`);
+      } }, mark(one.skip ? null : one.ok), make('strong', {}, one.title), make('p', {}, text));
+      act.setAttribute('aria-label', `${one.title}: ${one.skip ? 'not checked' : one.ok ? 'passes' : 'needs work'}. ${text}`);
       act.dataset.key = `check-${one.id}`;
       row.append(act);
       list.append(row);
     }
     const rooms = make('div', { className: 'chips' });
-    for (const room of app.plan.rooms) rooms.append(button('pill', nameOf(room), () => app.select({ type: 'room', id: room.id })));
+    const names = namesOf(app.plan);
+    for (const room of app.plan.rooms) rooms.append(button('pill', names[room.id], () => app.select({ type: 'room', id: room.id })));
     return [this.facts(), list, make('h3', {}, 'Rooms'), rooms, this.foot()];
   }
 
@@ -141,7 +150,8 @@ export class Panel {
       make('p', {}, brief.text),
       list,
       won ? make('p', { className: 'won', role: 'status' }, `Done. ${brief.done}`) : null,
-      make('div', { className: 'foot' }, button('pill', 'Start Over', () => app.startBrief(brief)), button(won ? 'cta' : 'pill', won ? 'Next' : 'All Challenges', () => app.leaveBrief())),
+      make('div', { className: 'foot' }, button('pill', 'Start Over', () => app.startBrief(brief, true)), button(won ? 'cta' : 'pill', 'All Challenges', () => app.leaveBrief())),
+      won ? make('div', { className: 'foot' }, button('pill', 'Keep This Plan', () => app.leaveBrief(true))) : null,
       won ? null : make('h3', {}, 'Checks'),
       won ? null : this.checks()[1],
     ];
@@ -160,8 +170,9 @@ export class Panel {
     return make('div', { className: 'title-row' }, make('h2', {}, text), done);
   }
 
-  act(name, change, key, kind = 'pill') {
-    const one = button(kind, name, () => this.app.change(change()), {});
+  /** `why` is what to say when it cannot be done. */
+  act(name, change, key, kind = 'pill', why = '') {
+    const one = button(kind, name, () => this.app.change(change(), why), {});
     if (key) one.dataset.key = key;
     return one;
   }
@@ -185,21 +196,21 @@ export class Panel {
     const sides = make('div', { className: 'chips' });
     for (const wall of walls.filter(({ a, b }) => a === room.id || b === room.id)) sides.append(button('pill', this.wallName(room, wall), () => app.select({ type: 'wall', wall })));
     return [
-      this.title(nameOf(room)),
+      this.title(namesOf(plan)[room.id]),
       facts,
       make('p', {}, sun.hours >= 0.17 ? `${sun.hours.toFixed(1)} hours of direct sun on ${app.monthName} 21, between ${clock(sun.first)} and ${clock(sun.last)}.` : `No direct sun on ${app.monthName} 21.`),
       make('div', { className: 'field' }, kinds),
-      make('div', { className: 'row' }, this.act('Split Side By Side', () => edit.splitRoom(plan, room.id, 'v')), this.act('Split Top To Bottom', () => edit.splitRoom(plan, room.id, 'h'))),
+      make('div', { className: 'row' }, this.act('Split Side By Side', () => edit.splitRoom(plan, room.id, 'v'), null, 'pill', 'This room is too narrow to split.'), this.act('Split Top To Bottom', () => edit.splitRoom(plan, room.id, 'h'), null, 'pill', 'This room is too shallow to split.')),
       make('h3', {}, 'Walls'), sides,
       inside.children.length ? make('h3', {}, 'In This Room') : null, inside,
-      make('div', { className: 'row' }, this.act('Remove Room', () => edit.removeRoom(plan, room.id), null, 'pill danger')),
+      make('div', { className: 'row' }, this.act('Remove Room', () => edit.removeRoom(plan, room.id), null, 'pill danger', 'A home needs at least one room.')),
     ];
   }
 
   /** By the room on the other side, or by the side of the page when there is none. */
   wallName(room, wall) {
     const other = this.app.plan.rooms.find(({ id }) => id === (wall.a === room.id ? wall.b : wall.a));
-    if (other) return `${nameOf(other)} Wall`;
+    if (other) return `${namesOf(this.app.plan)[other.id]} Wall`;
     return wall.axis === 'v' ? (wall.a === room.id ? 'Right Outside Wall' : 'Left Outside Wall') : wall.a === room.id ? 'Bottom Outside Wall' : 'Top Outside Wall';
   }
 
@@ -208,7 +219,7 @@ export class Panel {
     const { plan, metric, edit } = app;
     const { wall } = app.selected;
     const outside = isOutside(wall);
-    const name = (id) => nameOf(plan.rooms.find((room) => room.id === id));
+    const name = (id) => namesOf(plan)[id];
     const adds = make('div', { className: 'chips' });
     for (const [kind, { name: words, only }] of Object.entries(OPENINGS)) {
       if (only && (only === 'outside') !== outside) continue;
@@ -216,7 +227,7 @@ export class Panel {
         const next = edit.addOpening(plan, wall, kind, (wall.from + wall.to) / 2);
         if (next) app.selected = { type: 'opening', id: next.openings.at(-1).id };
         return next;
-      }));
+      }, null, 'pill', 'There is no space for that in this wall.'));
     }
     return [
       this.title(outside ? 'Outside Wall' : 'Inside Wall'),
@@ -227,7 +238,7 @@ export class Panel {
         const next = edit.addRoom(plan, wall);
         if (next) app.selected = { type: 'room', id: next.rooms.at(-1).id };
         return next;
-      })) : null,
+      }, null, 'pill', 'Another room is in the way.')) : null,
     ];
   }
 
@@ -235,14 +246,15 @@ export class Panel {
     const { app } = this;
     const { plan, metric, edit } = app;
     const one = plan.openings.find(({ id }) => id === app.selected.id);
-    const { name, least, most } = OPENINGS[one.kind];
+    const { name, least } = OPENINGS[one.kind];
+    const step = one.kind === 'door' ? 2 : 6;
     const wall = wallOf(wallsOf(plan.rooms), one);
     const show = (value) => length(value, metric);
     const outsideDoor = one.kind === 'door' && isOutside(wall);
     return [
       this.title(outsideDoor ? 'Outside Door' : name),
       make('p', {}, 'Drag it along the wall.'),
-      slider('Width', one.width, { min: least, max: Math.max(one.width, Math.min(most, Math.floor((wall.to - wall.from - 10) / 6) * 6)), step: one.kind === 'door' ? 2 : 6, show, set: (width, done) => app.try((base) => edit.resizeOpening(base, one.id, { width }), done) }),
+      slider('Width', one.width, { min: least, max: edit.widest(plan, one.id, step), step, show, set: (width, done) => app.try((base) => edit.resizeOpening(base, one.id, { width }), done) }),
       one.kind === 'window' ? slider('Sill Height', one.sill, { min: 0, max: HEAD - 24, step: 6, show, set: (sill, done) => app.try((base) => edit.resizeOpening(base, one.id, { sill }), done) }) : null,
       this.rowOf(one, edit, plan),
     ];

@@ -2,7 +2,7 @@
 // dimension lines. Drawn in inches. The same drawing goes on the page and into a file.
 
 import { SYMBOLS } from '../content/symbols.js';
-import { nameOf, sweep } from '../core/checks.js';
+import { namesOf, sweep } from '../core/checks.js';
 import { area, length } from '../core/units.js';
 import { areaOf, clearRect, footprint, gap, thickness, wallOf, wallsOf } from '../core/walls.js';
 import { svg } from './dom.js';
@@ -48,6 +48,7 @@ function chain(axis, stops, at, tail, text, metric) {
  */
 export function draw(plan, { text, metric = false, marks = {}, hours = null, sizes = true }) {
   const walls = wallsOf(plan.rooms);
+  const names = namesOf(plan);
   const { selected, faults } = marks;
   const rooms = svg('g', { class: 'rooms' });
   const items = svg('g', { class: 'items' });
@@ -78,7 +79,7 @@ export function draw(plan, { text, metric = false, marks = {}, hours = null, siz
     const deep = thickness(wall) / 2;
     const hole = gap(one, deep + 0.2);
     const on = selected?.type === 'opening' && selected.id === one.id;
-    const group = svg('g', { class: `opening ${one.kind} ${on ? 'on' : ''}` });
+    const group = svg('g', { class: `opening ${one.kind} ${on ? 'on' : ''} ${faults?.openings.includes(one.id) ? 'bad' : ''}` });
     group.append(box(hole, { class: 'hole' }));
     const across = (from, to, shift) => (one.axis === 'v' ? { x1: one.c + shift, x2: one.c + shift, y1: from, y2: to } : { x1: from, x2: to, y1: one.c + shift, y2: one.c + shift });
     const [from, to] = [one.at - one.width / 2, one.at + one.width / 2];
@@ -104,7 +105,7 @@ export function draw(plan, { text, metric = false, marks = {}, hours = null, siz
   for (const room of plan.rooms) {
     const floor = clearRect(room, walls);
     const [wide, tall] = [floor.x1 - floor.x0, floor.y1 - floor.y0];
-    const name = nameOf(room);
+    const name = names[room.id];
     const small = `${length(wide, metric)} × ${length(tall, metric)}`;
     const upright = tall > wide * 1.4 && name.length * text * 0.58 > wide;
     const [along, up] = upright ? [tall, wide] : [wide, tall];

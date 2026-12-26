@@ -5,8 +5,8 @@
 import { CATALOG, rectOf } from '../content/catalog.js';
 import { ROOMS } from '../content/rooms.js';
 import { Grid } from './paths.js';
-import { HEAD, area, length } from './units.js';
-import { areaOf, clearRect, isOutside, roomAt, wallOf, wallsOf } from './walls.js';
+import { HEAD, WALL, area, length } from './units.js';
+import { areaOf, clearRect, footprint, isOutside, roomAt, wallOf, wallsOf } from './walls.js';
 
 const FOOT2 = 144;
 export const LEAST_AREA = 70 * FOOT2;
@@ -14,17 +14,31 @@ export const LEAST_SIDE = 84;
 export const LEAST_GLASS = 0.08;
 export const LEAST_HALL = 36;
 export const LEAST_DOOR = 32;
-export const ESCAPE = { area: 5.7 * FOOT2, width: 20, height: 24, sill: 44 };
+// On the ground floor. Higher up it is 5.7 square feet.
+export const ESCAPE = { area: 5 * FOOT2, width: 20, height: 24, sill: 44 };
 
-export const nameOf = (room) => room.name || ROOMS[room.type].name;
+export const nameOf = (room) => ROOMS[room.type].name;
 
-/** The front door is the first outside door, or the first glass door if there is none. */
+/** What to call each room: numbered when there is more than one of its kind. */
+export function namesOf(plan) {
+  const count = {};
+  const seen = {};
+  for (const { type } of plan.rooms) count[type] = (count[type] ?? 0) + 1;
+  return Object.fromEntries(plan.rooms.map((room) => {
+    seen[room.type] = (seen[room.type] ?? 0) + 1;
+    return [room.id, count[room.type] > 1 ? `${nameOf(room)} ${seen[room.type]}` : nameOf(room)];
+  }));
+}
+
+const HINGED = 36; // a hinged door this wide opens about 32 inches clear
+
+/** The front door: a wide hinged one if there is one, then any hinged door, then a glass one. */
 export function frontDoor(plan, walls = wallsOf(plan.rooms)) {
   const outside = plan.openings.filter((one) => {
     const wall = wallOf(walls, one);
     return wall && isOutside(wall) && one.kind !== 'window';
   });
-  return outside.find(({ kind }) => kind === 'door') ?? outside[0] ?? null;
+  return outside.find(({ kind, width }) => kind === 'door' && width >= HINGED) ?? outside.find(({ kind }) => kind === 'door') ?? outside[0] ?? null;
 }
 
 /** A point `out` inches in front of an opening, on the garden side of an outside one. */
@@ -41,14 +55,16 @@ const panes = (plan, walls, room) => plan.openings.filter((one) => {
 export const glassArea = (one) => one.width * (HEAD - one.sill);
 
 /** Rooms that share air and light through a wide opening count as one, the way the code allows. */
-function groups(plan, walls) {
+function groups(plan, walls, clear) {
   const parent = Object.fromEntries(plan.rooms.map(({ id }) => [id, id]));
   const root = (id) => (parent[id] === id ? id : root(parent[id]));
   for (const one of plan.openings) {
     const wall = wallOf(walls, one);
     if (one.kind !== 'open' || !wall?.a || !wall.b) continue;
-    // R303.2: half of the shared wall is open, and at least 25 square feet of it.
-    if (one.width >= (wall.to - wall.from) / 2 && one.width * HEAD >= 25 * FOOT2) parent[root(wall.a)] = root(wall.b);
+    // R303.2: half of the shared wall is open, with at least 25 square feet and a tenth of the floor.
+    const hole = one.width * HEAD;
+    const floor = Math.max(areaOf(clear[wall.a]), areaOf(clear[wall.b]));
+    if (hole >= ((wall.to - wall.from) * WALL) / 2 && hole >= 25 * FOOT2 && hole >= floor / 10) parent[root(wall.a)] = root(wall.b);
   }
   return root;
 }
@@ -81,23 +97,28 @@ function inSwing(rect, square, { axis, flip }, side) {
 const list = (names) => (names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /**
- * @returns {Array<{id, title, ok, text, rooms, items, rule, skip}>} `rooms` and `items` are the ids at fault.
+ * @returns {Array<{id, title, ok, text, rooms, items, openings, rule, skip}>} `rooms`, `items` and `openings` are the ids at fault.
  */
 export function check(plan, metric = false) {
   const walls = wallsOf(plan.rooms);
   const size = (inches) => length(inches, metric);
   const clear = Object.fromEntries(plan.rooms.map((room) => [room.id, clearRect(room, walls)]));
   const kind = (room) => ROOMS[room.type];
-  const named = (rooms) => list(rooms.map(nameOf));
+  const names = namesOf(plan);
+  const called = (room) => names[room.id];
+  const named = (rooms) => list(rooms.map(called));
+  const inches = (value) => (metric ? size(value) : `${value}″`);
   const results = [];
-  const say = (id, title, rule, faults, good, { rooms = [], items = [], skip = false } = {}) => {
-    results.push({ id, title, rule, ok: faults.length === 0, text: faults[0] ?? good, more: Math.max(0, faults.length - 1), rooms, items, skip });
+  const say = (id, title, rule, faults, good, { rooms = [], items = [], openings = [], skip = false } = {}) => {
+    results.push({ id, title, rule, ok: faults.length === 0, text: faults[0] ?? good, more: Math.max(0, faults.length - 1), rooms, items, openings, skip });
   };
 
   // ------------------------------------------------------------- ways in
   const door = frontDoor(plan, walls);
-  const wide = door && door.kind === 'door' && door.width >= 36;
-  say('door', 'Front Door', 'R311.2', !door ? ['There is no way in. Add a door to an outside wall.'] : wide || door.kind === 'slider' ? [] : [`The front door is ${size(door.width)} wide. It needs a 36″ door to open 32″ clear.`], 'Wide enough for a sofa and a wheelchair.');
+  const entrance = !door ? 'There is no way in. Add a door to an outside wall.'
+    : door.kind !== 'door' ? 'A sliding door does not count as the way out. Add a hinged door to an outside wall.'
+      : door.width < HINGED ? `The front door is ${inches(door.width)} wide. It takes ${inches(HINGED)} to open ${inches(LEAST_DOOR)} clear.` : null;
+  say('door', 'Front Door', 'R311.2', entrance ? [entrance] : [], 'Wide enough for a sofa and a wheelchair.', { openings: door && entrance ? [door.id] : [] });
 
   const grid = new Grid(plan);
   const step = door && doorstep(plan, door, 24, walls);
@@ -123,17 +144,17 @@ export function check(plan, metric = false) {
   const tight = living.filter((room) => !kind(room).kitchen).map((room) => {
     const box = clear[room.id];
     const side = Math.min(box.x1 - box.x0, box.y1 - box.y0);
-    if (areaOf(box) < LEAST_AREA) return { room, text: `The ${nameOf(room)} is ${area(areaOf(box), metric)}. It needs ${area(LEAST_AREA, metric)}.` };
-    return side < LEAST_SIDE ? { room, text: `The ${nameOf(room)} is ${size(side)} across. It needs ${size(LEAST_SIDE)}.` } : null;
+    if (areaOf(box) < LEAST_AREA) return { room, text: `The ${called(room)} is ${area(areaOf(box), metric)}. It needs ${area(LEAST_AREA, metric)}.` };
+    return side < LEAST_SIDE ? { room, text: `The ${called(room)} is ${size(side)} across. It needs ${size(LEAST_SIDE)}.` } : null;
   }).filter(Boolean);
   say('size', 'Room Size', 'R304', tight.map(({ text }) => text), 'Every living space is big enough.', { rooms: tight.map(({ room }) => room.id) });
 
   const halls = plan.rooms.filter((room) => kind(room).hall);
   const narrow = halls.map((room) => ({ room, side: Math.min(clear[room.id].x1 - clear[room.id].x0, clear[room.id].y1 - clear[room.id].y0) })).filter(({ side }) => side < LEAST_HALL - 0.01);
-  say('hall', 'Hall Width', 'R311.6', narrow.map(({ room, side }) => `The ${nameOf(room)} is ${size(side)} wide. It needs ${size(LEAST_HALL)}.`), halls.length ? 'Halls are wide enough.' : 'No halls to check.', { rooms: narrow.map(({ room }) => room.id), skip: !halls.length });
+  say('hall', 'Hall Width', 'R311.6', narrow.map(({ room, side }) => `The ${called(room)} is ${size(side)} wide. It needs ${size(LEAST_HALL)}.`), halls.length ? 'Halls are wide enough.' : 'No halls to check.', { rooms: narrow.map(({ room }) => room.id), skip: !halls.length });
 
   // --------------------------------------------------------------- light
-  const root = groups(plan, walls);
+  const root = groups(plan, walls, clear);
   const light = {};
   for (const room of living) {
     const own = (light[root(room.id)] ??= { floor: 0, glass: 0, rooms: [] });
@@ -153,7 +174,7 @@ export function check(plan, metric = false) {
     const doors = plan.openings.some((one) => one.kind === 'door' && [wallOf(walls, one)].some((wall) => wall && isOutside(wall) && (wall.a ?? wall.b) === room.id));
     return !outs && !doors;
   });
-  say('escape', 'A Way Out Of Bedrooms', 'R310', trapped.map((room) => `The ${nameOf(room)} has no window big enough to climb out of in a fire.`), sleeping.length ? 'Every bedroom has a second way out.' : 'No bedrooms to check.', { rooms: trapped.map(({ id }) => id), skip: !sleeping.length });
+  say('escape', 'A Way Out Of Bedrooms', 'R310', trapped.map((room) => `The ${called(room)} has no window big enough to climb out of in a fire.`), sleeping.length ? 'Every bedroom has a second way out.' : 'No bedrooms to check.', { rooms: trapped.map(({ id }) => id), skip: !sleeping.length });
 
   // ------------------------------------------------------------- privacy
   const links = (skip) => {
@@ -178,7 +199,9 @@ export function check(plan, metric = false) {
     if (kind(room).kitchen || room.type === 'studio') continue;
     const seen = links(room.id);
     for (const other of plan.rooms) {
-      if (other !== room && other.type === 'bedroom' && closest[other.id] !== undefined && !seen.has(other.id)) past.push({ room: other, text: `The only way to one bedroom is through another.` });
+      // A bedroom may keep its own bath and closet to itself.
+      if (other === room || ['bath', 'closet'].includes(other.type) || closest[other.id] === undefined || seen.has(other.id)) continue;
+      past.push({ room: other, text: `The only way to the ${called(other)} is through a bedroom.` });
     }
   }
   const baths = plan.rooms.filter(({ type }) => type === 'bath');
@@ -199,6 +222,7 @@ export function check(plan, metric = false) {
     if (room && (box.x0 < clear[room.id].x0 - 1 || box.x1 > clear[room.id].x1 + 1 || box.y0 < clear[room.id].y0 - 1 || box.y1 > clear[room.id].y1 + 1)) clash.push([item, null]);
   }
   const jammed = [];
+  const stuck = [];
   for (const one of plan.openings) {
     const wall = wallOf(walls, one);
     const square = wall && sweep(one, wall);
@@ -206,8 +230,9 @@ export function check(plan, metric = false) {
     const side = one.axis === 'v' ? Math.sign((square.x0 + square.x1) / 2 - one.c) : Math.sign((square.y0 + square.y1) / 2 - one.c);
     const hit = solid.find((item) => inSwing(rects.get(item), square, one, side));
     if (hit) jammed.push([hit, `A door hits the ${CATALOG[hit.kind].name}.`]);
+    if (walls.some((other) => other !== wall && inSwing(footprint(other), square, one, side))) stuck.push(one);
   }
-  say('furniture', 'Furniture Fits', null, [...clash.map(([item, other]) => (other ? `The ${CATALOG[item.kind].name} and the ${CATALOG[other.kind].name} overlap.` : `The ${CATALOG[item.kind].name} does not fit.`)), ...jammed.map(([, text]) => text)], 'Nothing overlaps and every door opens.', { items: [...clash.flat().filter(Boolean), ...jammed.map(([item]) => item)].map(({ id }) => id) });
+  say('furniture', 'Furniture Fits', null, [...clash.map(([item, other]) => (other ? `The ${CATALOG[item.kind].name} and the ${CATALOG[other.kind].name} overlap.` : `The ${CATALOG[item.kind].name} does not fit.`)), ...jammed.map(([, text]) => text), ...stuck.map(() => 'A door hits a wall before it is open.')], 'Nothing overlaps and every door opens.', { items: [...clash.flat().filter(Boolean), ...jammed.map(([item]) => item)].map(({ id }) => id), openings: stuck.map(({ id }) => id) });
 
   const toilets = plan.items.filter(({ kind: what }) => what === 'toilet');
   const cramped = toilets.filter((item) => {
@@ -222,12 +247,14 @@ export function check(plan, metric = false) {
     if (zone.x0 < box.x0 - 1 || zone.x1 > box.x1 + 1 || zone.y0 < box.y0 - 1 || zone.y1 > box.y1 + 1) return true;
     return solid.some((other) => other !== item && cross(rects.get(other), zone));
   });
-  say('toilet', 'Room At The Toilet', 'R307.1', cramped.length ? ['It needs 15″ from its middle to each side and 21″ in front.'] : [], toilets.length ? 'There is room on both sides and in front.' : 'No toilet to check.', { items: cramped.map(({ id }) => id), skip: !toilets.length });
+  say('toilet', 'Room At The Toilet', 'R307.1', cramped.length ? [`It needs ${inches(15)} from its middle to each side and ${inches(21)} in front.`] : [], toilets.length ? 'There is room on both sides and in front.' : 'No toilet to check.', { items: cramped.map(({ id }) => id), skip: !toilets.length });
 
   // -------------------------------------------------------------- kitchen
   const triangle = kitchenTriangle(plan);
-  const lengthOk = triangle && triangle.total <= 312 + 1 && triangle.legs.every((leg) => leg >= 47 && leg <= 109);
-  say('kitchen', 'Kitchen Triangle', 'NKBA', triangle && !lengthOk ? [`Sink to stove to fridge is ${size(triangle.total)} around. Keep it under 26′, with each side 4′ to 9′.`] : [], triangle ? `Sink, stove and fridge are ${size(triangle.total)} around.` : 'Needs a sink, a stove and a fridge.', { items: triangle && !lengthOk ? triangle.items : [], skip: !triangle });
+  const off = triangle ? triangle.legs.findIndex((leg) => leg < 47 || leg > 109) : -1;
+  const lengthOk = triangle && triangle.total <= 312 + 1 && off < 0;
+  const side = ['sink to stove', 'stove to fridge', 'fridge to sink'][off];
+  say('kitchen', 'Kitchen Triangle', 'NKBA', triangle && !lengthOk ? [side ? `From ${side} is ${size(triangle.legs[off])}. Keep each side between ${size(48)} and ${size(108)}.` : `Sink to stove to fridge is ${size(triangle.total)} around. Keep it under ${size(312)}.`] : [], triangle ? `Sink, stove and fridge are ${size(triangle.total)} around.` : 'Needs a sink, a stove and a fridge.', { items: triangle && !lengthOk ? triangle.items : [], skip: !triangle });
 
   return { results, closest, light: Object.fromEntries(living.map((room) => [room.id, light[root(room.id)].glass / light[root(room.id)].floor])), front: door };
 }

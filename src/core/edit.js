@@ -21,8 +21,9 @@ export const newId = (list, letter) => {
   return letter + n;
 };
 
-const isValid = (rooms) => rooms.every((room, i) => room.w >= SMALLEST && room.h >= SMALLEST
-  && room.x >= 0 && room.y >= 0 && room.x + room.w <= LARGEST && room.y + room.h <= LARGEST
+const reaches = (rooms, axis) => Math.max(...rooms.map((room) => far(room, axis))) - Math.min(...rooms.map((room) => near(room, axis)));
+
+const isValid = (rooms) => reaches(rooms, 'v') <= LARGEST && reaches(rooms, 'h') <= LARGEST && rooms.every((room, i) => room.w >= SMALLEST && room.h >= SMALLEST
   && rooms.every((other, k) => k <= i || overlap(span(room, 'v'), span(other, 'v')) <= 0 || overlap(span(room, 'h'), span(other, 'h')) <= 0));
 
 export const roomsAreValid = isValid;
@@ -86,6 +87,14 @@ export function moveOpening(plan, id, at) {
   const wall = walls.sort((p, q) => Math.abs(clamp(at, p.from, p.to) - at) - Math.abs(clamp(at, q.from, q.to) - at))[0];
   const spot = wall && fit(wall, opening.width, at, plan.openings.filter((one) => one !== opening));
   return spot === null || spot === undefined ? null : { ...plan, openings: swap(plan.openings, id, { at: spot }) };
+}
+
+/** The widest an opening can get where it is. */
+export function widest(plan, id, step) {
+  const { kind, width } = plan.openings.find((one) => one.id === id);
+  let most = width;
+  while (most + step <= OPENINGS[kind].most && resizeOpening(plan, id, { width: most + step })) most += step;
+  return most;
 }
 
 export function resizeOpening(plan, id, change) {
@@ -235,6 +244,14 @@ export function placeItem(plan, item, x, y) {
 }
 
 export const moveItem = (plan, id, x, y) => ({ ...plan, items: plan.items.map((item) => (item.id === id ? placeItem(plan, item, x, y) : item)) });
+
+/** Move an item by an exact amount, without the pull of a nearby wall. */
+export function nudgeItem(plan, id, dx, dy) {
+  const item = plan.items.find((one) => one.id === id);
+  const room = roomAt(plan.rooms, item.x, item.y);
+  const moved = { ...item, x: item.x + dx, y: item.y + dy };
+  return { ...plan, items: plan.items.map((one) => (one === item ? (room ? inside(moved, clearRect(room, wallsOf(plan.rooms))) : moved) : one)) };
+}
 
 export function turnItem(plan, id) {
   const item = plan.items.find((one) => one.id === id);

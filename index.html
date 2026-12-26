@@ -40,7 +40,9 @@
         <svg id="drawing" aria-hidden="true"></svg>
         <p class="tag" id="tag" aria-hidden="true" hidden></p>
         <p class="where" id="where" aria-live="polite" hidden></p>
-        <p class="no-3d" id="no-3d" hidden>The 3D view needs WebGL, which this browser has turned off. The plan still works.</p>
+        <p class="say" id="say" role="status"></p>
+        <button class="pill peek" id="peek" type="button" hidden></button>
+        <p class="no-3d" id="no-3d" hidden>The 3D views need WebGL, which this browser has turned off. The plan and the checks still work.</p>
       </div>
 
       <div class="top">
@@ -78,7 +80,7 @@
           </div>
           <select id="month" aria-label="Month"></select>
           <select id="city" aria-label="City"></select>
-          <div class="compass">
+          <div class="compass" id="compass">
             <label class="hide" for="north">Which way is north, in degrees</label>
             <input id="north" type="range" min="0" max="355" step="5">
             <svg id="dial" viewBox="-30 -30 60 60" aria-hidden="true"><circle r="28"/><g id="needle"><path class="n" d="M0 -17L5.5 0H-5.5Z"/><path class="s" d="M0 17L5.5 0H-5.5Z"/><text y="-19.5">N</text></g></svg>

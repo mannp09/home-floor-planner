@@ -6,7 +6,7 @@ export const OUTER = 6; // thickness of an outside wall
 export const INNER = 4.5;
 export const GRID = 6; // walls snap to this
 export const SMALLEST = 36; // no room is thinner than this
-export const LARGEST = 1200; // the lot is 100 feet square
+export const LARGEST = 1200; // no home is wider or deeper than 100 feet
 
 export const snap = (value, step = GRID) => Math.round(value / step) * step;
 export const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
