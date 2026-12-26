@@ -1,0 +1,13 @@
+{
+  "name": "home-floor-planner",
+  "version": "1.0.0",
+  "description": "Draw a home, raise the walls, follow the sun through it, and walk inside. A floor plan editor that checks your house the way an architect would.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "author": "Mann Patel (https://mannp.com)",
+  "scripts": {
+    "test": "node --test",
+    "start": "npx --yes serve ."
+  }
+}

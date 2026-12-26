@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Home Floor Planner</title>
+  <meta name="description" content="Draw a home, raise the walls, follow the sun through it and walk inside. It checks your plan the way an architect would.">
+  <meta name="theme-color" content="#000000">
+  <meta property="og:title" content="Home Floor Planner">
+  <meta property="og:description" content="Draw a home, raise the walls, and walk inside.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://mannp09.github.io/home-floor-planner/">
+  <meta property="og:image" content="https://mannp09.github.io/home-floor-planner/preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles/tokens.css">
+  <link rel="stylesheet" href="styles/page.css">
+  <link rel="stylesheet" href="styles/lab.css">
+</head>
+<body>
+  <a class="skip" href="#panel">Skip to the plan</a>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="wordmark" href="#lab">Home Floor<span class="name-rest"> Planner</span></a>
+      <nav aria-label="Sections">
+        <a href="#lab">Plan</a>
+        <a href="#rules">Rules</a>
+        <a href="#how">How</a>
+        <a href="https://github.com/mannp09/home-floor-planner">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="lab" id="lab" aria-labelledby="title" data-view="plan">
+      <div class="stage" id="stage">
+        <canvas id="view" tabindex="0" role="application" aria-label="The house. Drag a wall, a door or a piece of furniture. With something selected, arrow keys move it, R turns it and Delete removes it."></canvas>
+        <svg id="drawing" aria-hidden="true"></svg>
+        <p class="tag" id="tag" aria-hidden="true" hidden></p>
+        <p class="where" id="where" aria-live="polite" hidden></p>
+        <p class="no-3d" id="no-3d" hidden>The 3D view needs WebGL, which this browser has turned off. The plan still works.</p>
+      </div>
+
+      <div class="top">
+        <div class="heading">
+          <h1 id="title">Home Floor Planner</h1>
+          <select id="homes" aria-label="Start from a home"></select>
+        </div>
+        <div class="tools">
+          <div class="seg" id="views" role="group" aria-label="View"></div>
+          <div class="rounds">
+            <button class="round" id="undo" type="button" aria-label="Undo" title="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4.5 11.5L9 16M5 11.5h9a5 5 0 0 1 0 10h-2"/></svg></button>
+            <button class="round" id="redo" type="button" aria-label="Redo" title="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7l4.5 4.5L15 16M19 11.5h-9a5 5 0 0 0 0 10h2"/></svg></button>
+            <button class="round" id="out" type="button" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+            <button class="round" id="in" type="button" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <aside class="side card" id="panel" tabindex="-1" aria-label="Plan details"></aside>
+
+      <div class="bar card" id="bar">
+        <div class="cut" id="cut-row">
+          <label for="cut">Walls Cut At <output id="cut-text"></output></label>
+          <input id="cut" type="range" min="0" max="108" step="6">
+        </div>
+        <div class="tour" id="tour-row">
+          <button class="cta" id="tour" type="button">Take The Tour</button>
+          <p class="note" id="walk-help"></p>
+        </div>
+        <div class="day">
+          <button class="round play" id="play" type="button" aria-label="Play the day" title="Play the day"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="go" d="M8 5.5v13l11-6.5z"/><path class="hold" d="M8 6v12M16 6v12"/></svg></button>
+          <div class="time">
+            <label for="time">Sun At <output id="time-text"></output></label>
+            <input id="time" type="range" min="0" max="1439" step="10">
+          </div>
+          <select id="month" aria-label="Month"></select>
+          <select id="city" aria-label="City"></select>
+          <div class="compass">
+            <label class="hide" for="north">Which way is north, in degrees</label>
+            <input id="north" type="range" min="0" max="355" step="5">
+            <svg id="dial" viewBox="-30 -30 60 60" aria-hidden="true"><circle r="28"/><g id="needle"><path class="n" d="M0 -17L5.5 0H-5.5Z"/><path class="s" d="M0 17L5.5 0H-5.5Z"/><text y="-19.5">N</text></g></svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="rules" aria-labelledby="rules-title">
+      <div class="head">
+        <h2 id="rules-title">The Rules Behind The Checks</h2>
+        <p class="lede">Most US homes start from one model code. These are the parts that shape a floor plan, and why they exist.</p>
+      </div>
+      <div class="content"><div class="rules" id="rule-list"></div>
+        <p class="note">Figures from the 2021 International Residential Code, except the kitchen, which is a guideline of the National Kitchen and Bath Association. Towns change the code before they adopt it, and this page checks only a few of its rules. Use it to learn, and a licensed professional to build.</p>
+      </div>
+    </section>
+
+    <section class="page" id="how" aria-labelledby="how-title">
+      <div class="head"><h2 id="how-title">A Plan Is A House Cut At Four Feet</h2></div>
+      <div class="content trio">
+        <article class="card"><h3>Why Four Feet</h3><p>High enough to pass through the doors and windows, low enough to miss the cabinets on the wall. Open the model and move the cut to see it.</p></article>
+        <article class="card"><h3>The Sun Is Worked Out</h3><p>Its height and direction come from the date, the hour and the latitude. Hours are sun time, so noon is when it stands highest.</p></article>
+        <article class="card"><h3>It Stays With You</h3><p>Your plan lives in this browser and in the link you copy. Nothing is uploaded.</p></article>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="content">
+      <p>Made by <a href="https://mannp.com">Mann Patel</a></p>
+      <p><a href="https://github.com/mannp09/home-floor-planner">Source on GitHub</a></p>
+    </div>
+  </footer>
+  <noscript><p class="noscript">This page needs JavaScript to draw the house.</p></noscript>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
